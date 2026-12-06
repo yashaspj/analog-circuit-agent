@@ -153,16 +153,16 @@ code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font
 .btn[disabled]{opacity:.55;cursor:wait;transform:none}
 
 .btn-primary,.btn-cyan{
-  border:1px solid rgba(255,255,255,0.16);
-  background:#eef0f5;color:#0b0d14;font-weight:500;
+  border:1px solid #38bdf8;
+  background:#38bdf8;color:#090b10;font-weight:600;
 }
-.btn-primary:hover,.btn-cyan:hover{background:#ffffff;border-color:#ffffff}
+.btn-primary:hover,.btn-cyan:hover{background:#56ccf9;border-color:#56ccf9}
 .btn-violet,.btn-blue{
   border:1px solid var(--line-strong);background:var(--card-2);color:var(--ink);
 }
-.btn-violet:hover,.btn-blue:hover{background:#232836;border-color:rgba(238,240,245,0.26)}
+.btn-violet:hover,.btn-blue:hover{background:#222a3a;border-color:rgba(238,242,248,0.26)}
 .btn-cmd{height:32px;padding:0 10px;background:var(--card);color:var(--secondary);font-weight:400}
-.btn-danger{border-color:rgba(229,72,77,0.35);background:var(--red-soft);color:#fca5a5}
+.btn-danger{border-color:rgba(248,113,113,0.35);background:var(--red-soft);color:#fca5a5}
 
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{
   outline:2px solid var(--accent);outline-offset:2px;
@@ -246,15 +246,15 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .sch-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .sch-stage{
   position:relative;flex:1;min-height:420px;border-radius:10px;overflow:hidden;
-  background-color:#07080d;
+  background-color:#090b10;
   background-image:
-    linear-gradient(to right, rgba(238,240,245,0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(238,240,245,0.03) 1px, transparent 1px);
+    linear-gradient(to right, rgba(238,242,248,0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(238,242,248,0.03) 1px, transparent 1px);
   background-size:24px 24px;
   border:1px solid var(--line);cursor:grab;
 }
 .sch-stage:active{cursor:grabbing}
-.sch-stage.fullscreen{position:fixed;inset:16px;z-index:60;min-height:0;box-shadow:0 0 0 100vmax rgba(7,8,13,0.9)}
+.sch-stage.fullscreen{position:fixed;inset:16px;z-index:60;min-height:0;box-shadow:0 0 0 100vmax rgba(9,11,16,0.92)}
 .split-stage{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:420px}
 @media (max-width:1100px){.split-stage{grid-template-columns:1fr}}
 .split-stage .sch-stage{min-height:380px}
