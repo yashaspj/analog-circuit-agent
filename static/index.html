@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIRCUITMIND AI — Universal Agentic Circuit Design Platform</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%2300D9FF'/%3E%3Cpath d='M6 18h6l3-8 4 16 3-8h8' fill='none' stroke='%23080D1A' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css?v=20261205u">
+<script src="https://cdn.jsdelivr.net/npm/motion@11.15.0/dist/motion.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+    <div class="sb-head">
+      <div class="sb-brand">
+        <svg class="sb-logo" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="#1a1e28" stroke="rgba(238,240,245,0.12)"/>
+          <path d="M5 16h5l2.5-6.5 3.5 13 2.5-6.5h8.5" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="sb-text">
+          <div class="sb-title">CircuitMind</div>
+          <div class="sb-sub">Analog &amp; EDA Studio</div>
+        </div>
+      </div>
+      <button class="sb-collapse" id="collapseBtn" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">⇄</button>
+    </div>
+
+    <nav class="sb-nav" id="sbNav"></nav>
+
+    <div class="sb-foot">
+      <div class="mono" id="sbHealthText">Connecting</div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open menu">☰</button>
+        <div class="tb-crumb" id="tbCrumb">Dashboard</div>
+      </div>
+      <div class="tb-right">
+        <button class="btn btn-cmd" id="cmdPaletteBtn" type="button" title="Quick Command Palette (Ctrl+K)">
+          <span>Jump</span><kbd class="kbd">Ctrl K</kbd>
+        </button>
+        <span class="status-chip" id="tbLlmChip">AI: Checking</span>
+        <span class="status-chip" id="tbEngineChip"><span class="dot"></span>Ready</span>
+        <button class="btn btn-primary" id="quickNewBtn" type="button">New circuit</button>
+      </div>
+    </header>
+
+    <main class="view-wrap" id="viewWrap"></main>
+  </div>
+</div>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal">
+    <h3 id="confirmTitle" style="margin-bottom:8px">Confirm Action</h3>
+    <p id="confirmMsg" style="color:var(--muted);margin:0 0 18px"></p>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn" id="confirmCancel" type="button">Cancel</button>
+      <button class="btn btn-danger" id="confirmOk" type="button">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="cmdModal" role="dialog" aria-modal="true" aria-label="Quick Command Palette">
+  <div class="modal cmd-modal">
+    <input class="cmd-input" id="cmdInput" type="text" placeholder="Search views, 3D modes, or launch a circuit prompt… (Esc to close)" autocomplete="off">
+    <div class="cmd-list" id="cmdList"></div>
+  </div>
+</div>
+
+<script src="/static/scene3d.js?v=20261205u" defer></script>
+<script src="/static/schematics.js?v=20261205u" defer></script>
+<script src="/static/charts.js?v=20261205u" defer></script>
+<script src="/static/app.js?v=20261205u2" defer></script>
+</body>
+</html>
