@@ -44,17 +44,18 @@ def size_two_stage(spec) -> dict:
     """Miller-compensated CMOS two-stage op-amp (Allen-Holberg) with Rz zero-nulling."""
     t = get_tech(spec.process)
     notes = []
-    cc = spec.cc_f if (getattr(spec, "cc_f", None) and spec.cc_f > 0) else (0.22 + max(0.0, spec.pm_deg - 60.0) * 0.01) * spec.cl_f
-    gm_id_1 = getattr(spec, "gm_id_1", None) or (2.0 / VOV)
-    gm_id_2 = getattr(spec, "gm_id_2", None) or (2.0 / VOV)
+    cl_f = max(float(spec.cl_f), 1e-15)
+    cc = spec.cc_f if (getattr(spec, "cc_f", None) and spec.cc_f > 0) else (0.22 + max(0.0, spec.pm_deg - 60.0) * 0.01) * cl_f
+    gm_id_1 = max(float(getattr(spec, "gm_id_1", None) or (2.0 / VOV)), 1e-3)
+    gm_id_2 = max(float(getattr(spec, "gm_id_2", None) or (2.0 / VOV)), 1e-3)
     vov1 = 2.0 / gm_id_1
     vov2 = 2.0 / gm_id_2
-    gm1 = 1.09 * 2.0 * math.pi * spec.gbw_hz * cc  # 9% margin offsets p2 rolloff at unity gain
-    i5 = max(1.05 * spec.slew_v_us * 1e6 * cc, 2.0 * gm1 / gm_id_1)
-    gm6 = 2.2 * (2.0 * math.pi * spec.gbw_hz * spec.cl_f) if (getattr(spec, "cc_f", None) and spec.cc_f > 0) else (2.2 * gm1 * spec.cl_f / cc)
-    i6 = gm6 / gm_id_2
-    rz = 1.0 / gm6  # cancels the RHP zero (z = 1 / (Cc * (1/gm6 - Rz)) -> inf)
-    iref = spec.extra_ibias_a if (getattr(spec, "extra_ibias_a", None) is not None) else max(2e-6, min(10e-6, i5))
+    gm1 = 1.09 * 2.0 * math.pi * max(float(spec.gbw_hz), 1.0) * cc  # 9% margin offsets p2 rolloff at unity gain
+    i5 = max(1.05 * spec.slew_v_us * 1e6 * cc, 2.0 * gm1 / gm_id_1, 1e-9)
+    gm6 = 2.2 * (2.0 * math.pi * max(float(spec.gbw_hz), 1.0) * cl_f) if (getattr(spec, "cc_f", None) and spec.cc_f > 0) else (2.2 * gm1 * cl_f / cc)
+    i6 = max(gm6 / gm_id_2, 1e-9)
+    rz = 1.0 / max(gm6, 1e-12)  # cancels the RHP zero (z = 1 / (Cc * (1/gm6 - Rz)) -> inf)
+    iref = max(float(spec.extra_ibias_a), 1e-9) if (getattr(spec, "extra_ibias_a", None) is not None) else max(2e-6, min(10e-6, i5))
 
     for mult in (2, 3, 4, 6, 8, 10, 12, 16):
         length = mult * t.lmin
@@ -318,7 +319,7 @@ def size_current_mirror(spec) -> dict:
     c_gate = max(10e-15, devices["M1"]["w"] * devices["M1"]["l"] * 8e-3)
     bw_hz = devices["M1"]["gm"] / (2.0 * math.pi * (c_gate + spec.cl_f * 0.1))
     power = spec.vdd * (iref + iout)
-    mirror_err_pct = (vout - vgs) / rout * 100.0 / max(iout, 1e-9) * 1e2
+    mirror_err_pct = (vout - vgs) / rout / max(iout, 1e-9) * 100.0
     mirror_acc_pct = max(95.0, min(99.99, 100.0 - abs(mirror_err_pct)))
     total_area_um2 = sum(d["area_um2"] for d in devices.values())
     p1 = 2.0 * math.pi * bw_hz

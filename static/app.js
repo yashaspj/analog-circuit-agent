@@ -565,6 +565,7 @@
 
   // Design Execution (SSE)
   async function executeDesign(customPrompt = null, customTopo = null) {
+    if (state.running) return;
     const prompt = (customPrompt !== null ? customPrompt : state.prompt).trim();
     if (!prompt) { toast("Please describe the circuit you want to design.", "err"); return; }
     state.prompt = prompt;
@@ -957,6 +958,7 @@
       coBtn.disabled = true; coBtn.textContent = "Thinking…";
       try {
         const r = await fetch("/api/followup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ design: state.design, question: q }) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const res = await r.json();
         if (res.mode === "redesign" && res.design) {
           state.design = res.design;
@@ -1271,7 +1273,7 @@
   function viewRequirements() {
     const o = state.overrides;
     const mkInput = (lbl, key, step = "any") => {
-      const inp = el("input", { type: "number", step, value: String(o[key]), oninput: e => { o[key] = Number(e.target.value); } });
+      const inp = el("input", { type: "number", min: "0.0001", step, value: String(o[key]), oninput: e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) o[key] = v; } });
       return el("div", { className: "field" }, el("label", { textContent: lbl }), inp);
     };
     const procSel = el("select", { onchange: e => { o.process = e.target.value; } },
@@ -1438,14 +1440,19 @@
         const itBase = sm.itail || 10e-6;
         const itS = el("input", { type: "range", min: String((itBase * 0.4 * 1e6).toFixed(1)), max: String((itBase * 2.2 * 1e6).toFixed(1)), step: "0.5", value: String((itBase * 1e6).toFixed(1)) });
         const clL = el("span", { className: "mono", textContent: `${clS.value} pF` }), rzL = el("span", { className: "mono", textContent: `${rzS.value} Ω` }), itL = el("span", { className: "mono", textContent: `${itS.value} µA` });
-        let tmr = null;
+        let tmr = null, wiCtrl = null;
         const sync = () => {
           clL.textContent = `${clS.value} pF`; rzL.textContent = `${rzS.value} Ω`; itL.textContent = `${itS.value} µA`;
           clearTimeout(tmr);
           tmr = setTimeout(async () => {
-            const r = await fetch("/api/whatif", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ small: sm, cl_f: Number(clS.value) * 1e-12, rz_ohm: Number(rzS.value), itail_a: Number(itS.value) * 1e-6 }) });
-            const wi = await r.json();
-            window.CM_CHARTS.renderBode(chartBox, wi);
+            if (wiCtrl) wiCtrl.abort();
+            wiCtrl = new AbortController();
+            try {
+              const r = await fetch("/api/whatif", { method: "POST", headers: { "Content-Type": "application/json" }, signal: wiCtrl.signal, body: JSON.stringify({ small: sm, cl_f: Number(clS.value) * 1e-12, rz_ohm: Number(rzS.value), itail_a: Number(itS.value) * 1e-6 }) });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              const wi = await r.json();
+              window.CM_CHARTS.renderBode(chartBox, wi);
+            } catch (e) { if (e.name !== "AbortError") toast(e.message, "err"); }
           }, 80);
         };
         [clS, rzS, itS].forEach(s => { s.oninput = sync; });
@@ -1487,7 +1494,7 @@
       const dl = (name, txt, mime) => { const b = new Blob([txt], { type: mime }), u = URL.createObjectURL(b), a = document.createElement("a"); a.href = u; a.download = name; a.click(); URL.revokeObjectURL(u); };
       chartBox.replaceChildren(
         el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" },
-          el("button", { className: "btn btn-cyan", type: "button", textContent: "Copy Netlist", onclick: async () => { await navigator.clipboard.writeText(d.netlist); toast("Netlist copied.", "ok"); } }),
+          el("button", { className: "btn btn-cyan", type: "button", textContent: "Copy Netlist", onclick: async () => { try { await navigator.clipboard.writeText(d.netlist); toast("Netlist copied.", "ok"); } catch { toast("Clipboard permission denied.", "err"); } } }),
           el("button", { className: "btn", type: "button", textContent: "Download .cir", onclick: () => dl(`${d.spec.topology}.cir`, d.netlist, "text/plain") }),
           el("button", { className: "btn", type: "button", textContent: "Export JSON", onclick: () => dl(`${d.spec.topology}.json`, JSON.stringify(d, null, 2), "application/json") })
         ),
@@ -1636,6 +1643,7 @@
     if (hist.length < 2) {
       return [el("div", { className: "card page-enter" }, el("h3", { className: "card-title", textContent: "Design Comparison" }), el("p", { style: "color:var(--muted);margin-top:8px", textContent: "Save at least 2 designs by running prompts in AI Design Studio, then select any 2 to compare side-by-side." }))];
     }
+    state.compareIds = state.compareIds.filter(id => hist.some(h => h.id === id));
     if (state.compareIds.length < 2) state.compareIds = [hist[0].id, hist[1].id];
     const [a, b] = state.compareIds.map(id => hist.find(x => x.id === id)).filter(Boolean);
     const selA = el("select", { onchange: e => { state.compareIds[0] = Number(e.target.value); renderView(); } }, ...hist.map(h => el("option", { value: h.id, textContent: `${h.ts} — ${h.data.spec.topology}`, selected: h.id === a?.id })));

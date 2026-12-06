@@ -41,18 +41,18 @@ TOPOLOGY_INFO = {
 class Spec(BaseModel):
     topology: str = Field("two_stage_opamp", description="circuit topology id: two_stage_opamp, folded_cascode_ota, common_source_amp, current_mirror, or universal")
     dc_gain_db: float = Field(70.0, description="minimum open-loop DC gain in dB (or Rout in dB-ohm for current_mirror)")
-    gbw_hz: float = Field(10e6, description="unity-gain bandwidth (or -3 dB bandwidth) in Hz")
-    slew_v_us: float = Field(10.0, description="minimum slew rate in V/us")
-    cl_f: float = Field(2e-12, description="load capacitance in farads")
-    vdd: float = Field(1.8, description="supply voltage in volts")
-    pmax_w: float = Field(1e-3, description="power budget in watts")
-    pm_deg: float = Field(60.0, description="minimum phase margin in degrees")
+    gbw_hz: float = Field(10e6, gt=0, description="unity-gain bandwidth (or -3 dB bandwidth) in Hz")
+    slew_v_us: float = Field(10.0, gt=0, description="minimum slew rate in V/us")
+    cl_f: float = Field(2e-12, gt=0, description="load capacitance in farads")
+    vdd: float = Field(1.8, gt=0, description="supply voltage in volts")
+    pmax_w: float = Field(1e-3, gt=0, description="power budget in watts")
+    pm_deg: float = Field(60.0, gt=0, le=90.0, description="minimum phase margin in degrees")
     process: str = Field("generic180", description="generic180, sky130, or generic65")
-    iout_a: float = Field(100e-6, description="target output current in amperes (current mirror)")
-    cc_f: float | None = Field(None, description="optional explicit compensation capacitance in farads")
-    gm_id_1: float | None = Field(None, description="optional first-stage gm/ID target in V^-1")
-    gm_id_2: float | None = Field(None, description="optional second-stage gm/ID target in V^-1")
-    extra_ibias_a: float | None = Field(None, description="optional additional/reference bias current in amperes")
+    iout_a: float = Field(100e-6, gt=0, description="target output current in amperes (current mirror)")
+    cc_f: float | None = Field(None, gt=0, description="optional explicit compensation capacitance in farads")
+    gm_id_1: float | None = Field(None, gt=0, description="optional first-stage gm/ID target in V^-1")
+    gm_id_2: float | None = Field(None, gt=0, description="optional second-stage gm/ID target in V^-1")
+    extra_ibias_a: float | None = Field(None, ge=0, description="optional additional/reference bias current in amperes")
     raw_prompt: str = Field("", description="original user prompt")
 
 
@@ -77,6 +77,16 @@ _MULT = {
     "": 1.0, "k": 1e3, "K": 1e3, "m": 1e-3, "M": 1e6, "G": 1e9, "g": 1e9,
     "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15,
 }
+
+
+def _mult(prefix: str, *, allow_mega: bool = False) -> float:
+    if not prefix:
+        return 1.0
+    if prefix in ("µ", "μ"):
+        return 1e-6
+    if prefix in ("m", "M"):
+        return 1e6 if (allow_mega or prefix == "M") else 1e-3
+    return _MULT.get(prefix.lower(), 1.0)
 
 
 def _num(pattern: str, text: str, flags=re.I):
@@ -115,30 +125,28 @@ def _extract_regex_updates(prompt: str) -> dict:
     if g := _num(r"(\d+(?:\.\d+)?)\s*dB", prompt):
         d["dc_gain_db"] = float(g[0])
     if g := _num(r"(?:gbw|unity[- ]gain(?: bandwidth)?|ugb|bandwidth|bw|f3db)\D{0,18}?(\d+(?:\.\d+)?)\s*([kKmMGg]?)Hz", prompt):
-        prefix = "M" if g[1] in ("m", "M") else g[1]
-        d["gbw_hz"] = float(g[0]) * _MULT[prefix]
+        d["gbw_hz"] = float(g[0]) * _mult(g[1], allow_mega=True)
     elif g := _num(r"(\d+(?:\.\d+)?)\s*([kKmMGg]?)Hz\s*(?:gbw|unity[- ]gain(?: bandwidth)?|ugb|bandwidth|bw|f3db)", prompt):
-        prefix = "M" if g[1] in ("m", "M") else g[1]
-        d["gbw_hz"] = float(g[0]) * _MULT[prefix]
+        d["gbw_hz"] = float(g[0]) * _mult(g[1], allow_mega=True)
     if g := _num(r"slew(?: rate)?\D{0,14}(\d+(?:\.\d+)?)\s*V\s*/\s*[uµμ]s(?:ec)?", prompt):
         d["slew_v_us"] = float(g[0])
     if g := _num(r"(?:cl\b|load(?: capacitance)?)\D{0,14}(\d+(?:\.\d+)?)\s*([fpnuµμ])F", prompt):
-        d["cl_f"] = float(g[0]) * _MULT[g[1]]
+        d["cl_f"] = float(g[0]) * _mult(g[1])
     if g := _num(r"(?:vdd|supply(?: voltage)?)\D{0,14}(\d+(?:\.\d+)?)\s*V\b", prompt):
         d["vdd"] = float(g[0])
     if g := _num(r"power\D{0,18}(\d+(?:\.\d+)?)\s*([muµμ]?)W", prompt):
-        prefix = "m" if g[1] in ("m", "M") else g[1]
-        d["pmax_w"] = float(g[0]) * _MULT[prefix]
+        p = "m" if g[1] in ("m", "M") else g[1]
+        d["pmax_w"] = float(g[0]) * _mult(p)
     if g := _num(r"(?:phase margin|\bpm\b)\D{0,12}(\d+(?:\.\d+)?)", prompt):
         d["pm_deg"] = float(g[0])
     if g := _num(r"(?:additional|extra)\s+bias\s+current\D{0,14}(\d+(?:\.\d+)?)\s*([muµμn]?)A\b", prompt):
-        prefix = "m" if g[1] in ("m", "M") else g[1]
-        d["extra_ibias_a"] = float(g[0]) * _MULT[prefix]
+        p = "m" if g[1] in ("m", "M") else g[1]
+        d["extra_ibias_a"] = float(g[0]) * _mult(p)
     elif g := _num(r"(?:iout|iref|output current|bias current|current)\D{0,14}(\d+(?:\.\d+)?)\s*([muµμn]?)A\b", prompt):
-        prefix = "m" if g[1] in ("m", "M") else g[1]
-        d["iout_a"] = float(g[0]) * _MULT[prefix]
+        p = "m" if g[1] in ("m", "M") else g[1]
+        d["iout_a"] = float(g[0]) * _mult(p)
     if g := _num(r"(?:compensation\s+capacitance|\bcc\b)\D{0,14}(\d+(?:\.\d+)?)\s*([fpnuµμ])F", prompt):
-        d["cc_f"] = float(g[0]) * _MULT[g[1]]
+        d["cc_f"] = float(g[0]) * _mult(g[1])
     if g := _num(r"first[- ]stage[^\n]{0,40}?(?:g_?m\s*/\s*i_?d)\D{0,14}(\d+(?:\.\d+)?)", prompt):
         d["gm_id_1"] = float(g[0])
     if g := _num(r"second[- ]stage[^\n]{0,40}?(?:g_?m\s*/\s*i_?d)\D{0,14}(\d+(?:\.\d+)?)", prompt):
@@ -225,7 +233,7 @@ def _merge_llm_extracted(base: dict, out: LLMExtractedSpec, fallback_topo: str) 
         d["extra_ibias_a"] = float(out.extra_ibias_ua) * 1e-6
     if out.process in ("generic180", "sky130", "generic65"):
         d["process"] = out.process
-        if out.process == "generic65" and out.vdd is None and "vdd" not in base:
+        if out.process == "generic65" and out.vdd is None:
             d["vdd"] = 1.0
     if "topology" not in d or d["topology"] not in TOPOLOGY_INFO:
         d["topology"] = fallback_topo
@@ -237,7 +245,10 @@ def parse_prompt_with_source(
 ) -> tuple[Spec, str]:
     spec = None
     source = "regex (offline)"
-    if topology_override != "universal" and detect_topology(prompt) != "universal":
+    use_llm = (topology_override in TOPOLOGY_INFO and topology_override != "universal") or (
+        not topology_override and detect_topology(prompt) != "universal"
+    )
+    if use_llm:
         llm, model_label = get_chat_model()
     else:
         llm, model_label = None, "universal-direct"
@@ -279,7 +290,7 @@ def parse_prompt_with_source(
     if overrides:
         clean = {k: v for k, v in overrides.items() if v is not None and hasattr(spec, k)}
         if clean:
-            spec = spec.model_copy(update=clean)
+            spec = Spec(**{**spec.model_dump(), **clean})
     return spec, source
 
 

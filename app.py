@@ -1,5 +1,8 @@
 """FastAPI server: UI, static assets, health, topology registry, SSE stream, AI Arena, follow-up, and What-If API."""
+import asyncio
 import json
+import logging
+import math
 import shutil
 import time
 from pathlib import Path
@@ -15,7 +18,18 @@ import simulate as sim  # noqa: E402
 from spec import TOPOLOGY_INFO, get_chat_model  # noqa: E402
 
 app = FastAPI(title="CircuitMind AI")
+logger = logging.getLogger("circuitmind")
 STATIC = Path(__file__).parent / "static"
+
+
+def _finite_json(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else 0.0
+    if isinstance(obj, dict):
+        return {k: _finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_finite_json(v) for v in obj]
+    return obj
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -76,8 +90,11 @@ def design(req: DesignRequest):
     if not req.prompt.strip():
         raise HTTPException(400, "Describe the circuit you want to design.")
     topo = req.topology if req.topology and req.topology != "auto" else None
-    s = agent.run(req.prompt, topology_override=topo, overrides=req.overrides)
-    return agent.format_response(s)
+    try:
+        s = agent.run(req.prompt, topology_override=topo, overrides=req.overrides)
+        return _finite_json(agent.format_response(s))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/design/stream")
@@ -87,30 +104,49 @@ def design_stream(req: DesignRequest):
     topo = req.topology if req.topology and req.topology != "auto" else None
 
     async def event_gen():
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+
+        def _worker():
+            try:
+                final_state = None
+                t_last = time.perf_counter()
+                for node_name, _update, snapshot in agent.stream_run(
+                    req.prompt, topology_override=topo, overrides=req.overrides
+                ):
+                    now = time.perf_counter()
+                    elapsed_ms = round((now - t_last) * 1000.0, 1)
+                    t_last = now
+                    final_state = snapshot
+                    latest_log = snapshot.get("log", [])[-1] if snapshot.get("log") else {"node": node_name, "msg": ""}
+                    payload = {
+                        "type": "step",
+                        "node": node_name,
+                        "entry": latest_log,
+                        "iteration": snapshot.get("iteration", 0),
+                        "elapsed_ms": elapsed_ms,
+                    }
+                    loop.call_soon_threadsafe(q.put_nowait, f"data: {json.dumps(_finite_json(payload), allow_nan=False)}\n\n")
+                if final_state is not None:
+                    done_payload = {"type": "result", "data": agent.format_response(final_state)}
+                    loop.call_soon_threadsafe(q.put_nowait, f"data: {json.dumps(_finite_json(done_payload), allow_nan=False)}\n\n")
+            except Exception:
+                logger.exception("SSE design stream failed")
+                err_payload = {"type": "error", "detail": "Design synthesis failed; check server logs for details."}
+                loop.call_soon_threadsafe(q.put_nowait, f"data: {json.dumps(err_payload)}\n\n")
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+
+        task = asyncio.create_task(asyncio.to_thread(_worker))
         try:
-            final_state = None
-            t_last = time.perf_counter()
-            async for node_name, update, snapshot in agent.astream_run(
-                req.prompt, topology_override=topo, overrides=req.overrides
-            ):
-                now = time.perf_counter()
-                elapsed_ms = round((now - t_last) * 1000.0, 1)
-                t_last = now
-                final_state = snapshot
-                latest_log = snapshot.get("log", [])[-1] if snapshot.get("log") else {"node": node_name, "msg": ""}
-                payload = {
-                    "type": "step",
-                    "node": node_name,
-                    "entry": latest_log,
-                    "iteration": snapshot.get("iteration", 0),
-                    "elapsed_ms": elapsed_ms,
-                }
-                yield f"data: {json.dumps(payload)}\n\n"
-            if final_state is not None:
-                done_payload = {"type": "result", "data": agent.format_response(final_state)}
-                yield f"data: {json.dumps(done_payload)}\n\n"
-        except Exception as exc:
-            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                yield item
+        finally:
+            if not task.done():
+                await task
 
     return StreamingResponse(
         event_gen(),
@@ -123,19 +159,32 @@ def design_stream(req: DesignRequest):
 def arena(req: ArenaRequest):
     if not req.prompt.strip():
         raise HTTPException(400, "Describe the circuit specs to compare topologies.")
-    return agent.run_arena(req.prompt, overrides=req.overrides)
+    try:
+        return _finite_json(agent.run_arena(req.prompt, overrides=req.overrides))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/followup")
 def followup(req: FollowupRequest):
     if not req.question.strip():
         raise HTTPException(400, "Ask a question or give a modification instruction.")
-    return agent.run_followup(req.design, req.question)
+    if not isinstance(req.design, dict) or "spec" not in req.design or "result" not in req.design or "sizing" not in req.design:
+        raise HTTPException(400, "Invalid design payload.")
+    try:
+        return _finite_json(agent.run_followup(req.design, req.question))
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/whatif")
 def whatif(req: WhatIfRequest):
-    return sim.what_if_eval(req.small, cl_f=req.cl_f, rz_ohm=req.rz_ohm, itail_a=req.itail_a)
+    if not isinstance(req.small, dict) or not req.small:
+        raise HTTPException(400, "Invalid small-signal model payload.")
+    try:
+        return _finite_json(sim.what_if_eval(req.small, cl_f=req.cl_f, rz_ohm=req.rz_ohm, itail_a=req.itail_a))
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/benchmark")

@@ -237,7 +237,7 @@ def refine_node(s):
             w.iout_a *= 0.8
             notes.append("power over budget: relaxed internal BW/slew/current targets by 20%")
         if "Phase margin" in bad:
-            w.pm_deg += 5.0
+            w.pm_deg = min(88.0, w.pm_deg + 5.0)
             notes.append("raised internal phase-margin target by 5°")
         if ("Unity-gain bandwidth" in bad or "Bandwidth" in bad) and "Power" not in bad:
             w.gbw_hz *= 1.1
@@ -623,10 +623,11 @@ def run_followup(current_design: dict, question: str) -> dict:
         "make", "set", "use", "optimize", "65nm", "65 nm", "130nm", "130 nm", "sky130",
         "180nm", "180 nm", "vdd", "power", "gain", "gbw", "bandwidth", "slew", "pm", "folded", "two-stage",
     )
-    is_question = low.startswith(("why", "how", "what", "explain", "which", "describe")) or "?" in low
-    is_mod = any(k in low for k in mod_keywords) and not (low.startswith(("why", "how", "what", "explain")) and "to " not in low and "65" not in low and "130" not in low)
+    pure_explain = low.startswith(("why", "explain", "what is", "which", "describe", "how does", "how is"))
+    has_mod = any(k in low for k in mod_keywords)
+    is_mod = has_mod and not pure_explain
 
-    if is_mod and not is_question:
+    if is_mod:
         cur_spec = Spec(**current_design["spec"])
         new_spec, src = apply_followup_prompt(cur_spec, question)
         s = run(
@@ -638,24 +639,28 @@ def run_followup(current_design: dict, question: str) -> dict:
         return {"mode": "redesign", "answer": s.get("rationale", "Updated design."), "design": format_response(s)}
 
     # Answer engineering question grounded in current design
-    sp = current_design["spec"]
-    m = current_design["result"]["metrics"]
-    devs = current_design["sizing"]["devices"]
+    sp = current_design.get("spec", {})
+    m = current_design.get("result", {}).get("metrics", {})
+    devs = current_design.get("sizing", {}).get("devices", {})
     llm, src = get_chat_model()
     if llm is not None:
         try:
             def _fmt_dev(k, v):
-                val = v.get("value_str") or f"W={v['w']*1e6:.2f}um/L={v['l']*1e6:.2f}um"
-                cur = v.get("current_str") or eng(v["id"], "A")
-                return f"{k}({v['type']}, val={val}, role={v.get('role', '')}, Id={cur})"
+                if "w" in v and "l" in v:
+                    val = v.get("value_str") or f"W={v['w']*1e6:.2f}um/L={v['l']*1e6:.2f}um"
+                    cur = v.get("current_str") or eng(v.get("id", 0.0), "A")
+                else:
+                    val = v.get("value_str") or "-"
+                    cur = v.get("current_str") or "-"
+                return f"{k}({v.get('type', 'part')}, val={val}, role={v.get('role', '')}, Id={cur})"
 
             dev_summary = ", ".join(_fmt_dev(k, v) for k, v in devs.items())
             reply = llm.invoke(
                 "Answer the user's question concisely in 2-4 plain-text sentences (no markdown, no LaTeX $ signs) "
                 "using ONLY the measured circuit data below:\n"
-                f"Topology: {sp['topology']} ({sp['process']}, VDD={sp['vdd']} V)\n"
-                f"Metrics: Gain={m['dc_gain_db']:.1f} dB, BW={eng(m['gbw_hz'],'Hz')}, PM={m['pm_deg']:.1f} deg, "
-                f"SR={m['slew_v_us']:.1f} V/us, Power={eng(m['power_w'],'W')}, Cc={eng(m.get('cc_f',0),'F')}, Rz={eng(m.get('rz_ohm',0),'Ω')}\n"
+                f"Topology: {sp.get('topology', 'unknown')} ({sp.get('process', 'generic180')}, VDD={sp.get('vdd', 1.8)} V)\n"
+                f"Metrics: Gain={m.get('dc_gain_db', 0):.1f} dB, BW={eng(m.get('gbw_hz', 0),'Hz')}, PM={m.get('pm_deg', 0):.1f} deg, "
+                f"SR={m.get('slew_v_us', 0):.1f} V/us, Power={eng(m.get('power_w', 0),'W')}, Cc={eng(m.get('cc_f', 0),'F')}, Rz={eng(m.get('rz_ohm', 0),'Ω')}\n"
                 f"Devices: {dev_summary}\n"
                 f"Question: {question}"
             )
@@ -666,19 +671,28 @@ def run_followup(current_design: dict, question: str) -> dict:
             pass
 
     # Deterministic fallback answer
-    mentioned = [k for k in devs if k.lower() in low]
+    sorted_keys = sorted(devs.keys(), key=len, reverse=True)
+    mentioned = [k for k in sorted_keys if re.search(rf"\b{re.escape(k.lower())}\b", low)]
     if mentioned:
         k = mentioned[0]
         v = devs[k]
-        ans = (
-            f"{k} is a {v['type'].upper()} device sized at W={v['w']*1e6:.2f} µm, L={v['l']*1e6:.2f} µm "
-            f"(W/L={v['wl']:.1f}), carrying Id={eng(v['id'], 'A')} with gm={eng(v['gm'], 'S')} "
-            f"(gm/Id={v.get('gm_id', 10):.1f} V⁻¹, Vov={v['vov']*1e3:.0f} mV) in {v['region']}."
-        )
+        if "w" in v and "l" in v:
+            ans = (
+                f"{k} is a {v['type'].upper()} device sized at W={v['w']*1e6:.2f} µm, L={v['l']*1e6:.2f} µm "
+                f"(W/L={v['wl']:.1f}), carrying Id={eng(v['id'], 'A')} with gm={eng(v['gm'], 'S')} "
+                f"(gm/Id={v.get('gm_id', 10):.1f} V⁻¹, Vov={v['vov']*1e3:.0f} mV) in {v['region']}."
+            )
+        else:
+            ans = (
+                f"{k} is a {v.get('type', 'component')} ({v.get('role', 'circuit element')}) "
+                f"with value {v.get('value_str', '-')}, bias {v.get('current_str', '-')}, "
+                f"and rating {v.get('gm_or_rating', '-')}."
+            )
     else:
+        topo_id = sp.get("topology", "two_stage_opamp")
         ans = (
-            f"The {TOPOLOGY_INFO.get(sp['topology'], {}).get('label', sp['topology'])} achieves "
-            f"{m['dc_gain_db']:.1f} dB gain, {eng(m['gbw_hz'], 'Hz')} bandwidth, {m['pm_deg']:.1f}° phase margin, "
-            f"and {eng(m['power_w'], 'W')} power across {len(devs)} MOSFETs (total area {m.get('total_area_um2', 0):.1f} µm²)."
+            f"The {TOPOLOGY_INFO.get(topo_id, {}).get('label', topo_id)} achieves "
+            f"{m.get('dc_gain_db', 0):.1f} dB gain, {eng(m.get('gbw_hz', 0), 'Hz')} bandwidth, "
+            f"{m.get('pm_deg', 0):.1f}° phase margin, and {eng(m.get('power_w', 0), 'W')} power across {len(devs)} components."
         )
     return {"mode": "answer", "source": "analytic-copilot", "answer": ans}

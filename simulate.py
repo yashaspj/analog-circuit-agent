@@ -31,7 +31,7 @@ def _measure_ac(f, db, ph, topology: str, small: dict):
 
     idx = np.where(db < 0)[0]
     if len(idx) == 0 or idx[0] == 0:
-        return {"dc_gain_db": dc_gain, "gbw_hz": float("nan"), "pm_deg": float("nan")}
+        return {"dc_gain_db": dc_gain, "gbw_hz": 0.0, "pm_deg": 0.0}
     i = idx[0]
     frac = db[i - 1] / (db[i - 1] - db[i])
     ugf = 10.0 ** (np.log10(f[i - 1]) + frac * (np.log10(f[i]) - np.log10(f[i - 1])))
@@ -199,6 +199,9 @@ def what_if_eval(small: dict, cl_f: float | None = None, rz_ohm: float | None = 
     """Fast What-If re-evaluation when user drags CL, Rz, or tail current sliders."""
     s = dict(small)
     topo = s.get("topology", "two_stage_opamp")
+    if topo == "universal" or "itail" not in s:
+        raise ValueError("What-If tuning requires an analytic MOSFET amplifier model.")
+    old_cl = max(float(s.get("cl", 1e-12)), 1e-15)
     scale_i = (itail_a / max(s["itail"], 1e-12)) if itail_a and itail_a > 0 else 1.0
     s["itail"] = s["itail"] * scale_i
     if cl_f and cl_f > 0:
@@ -215,7 +218,9 @@ def what_if_eval(small: dict, cl_f: float | None = None, rz_ohm: float | None = 
         s["rout"] = s["rout"] / scale_i
         s["a0"] = s["gm1"] * s["rout"]
         s["p1"] = 1.0 / (s["rout"] * s["cl"])
-        pwr = s["vdd"] * (s["i5"] * scale_i + s["iref"])
+        if topo == "folded_cascode_ota" and "p2" in s:
+            s["p2"] = s["p2"] * math.sqrt(scale_i) * (old_cl / max(float(s["cl"]), 1e-15))
+        pwr = s["vdd"] * (s.get("i5", s["itail"]) * scale_i + s.get("iref", 0.0))
 
     f, db, ph = _analytic_ac(s, points=180)
     m = _measure_ac(f, db, ph, topo, s)
@@ -245,7 +250,7 @@ def _ngspice_run(netlist: str, sizing: dict, spec):
             f".control\nset units=degrees\nop\nprint -i(Vdd) > {out_op}\n"
             f"run\nwrdata {out_ac} vdb(out) vp(out)\n.endc\n.end\n"
         )
-        deck = netlist.replace(".end\n", ctrl)
+        deck = re.sub(r"(?im)^\.end\s*$", ctrl, netlist)
         path = os.path.join(tmp, "deck.cir")
         with open(path, "w") as fh:
             fh.write(deck)
@@ -254,7 +259,8 @@ def _ngspice_run(netlist: str, sizing: dict, spec):
             data = np.loadtxt(out_ac)
             idd_op = sizing["metrics"]["power_w"]
             if os.path.exists(out_op):
-                txt = open(out_op).read()
+                with open(out_op) as fh:
+                    txt = fh.read()
                 m = re.search(r"=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)", txt)
                 if m:
                     idd_op = abs(float(m.group(1))) * spec.vdd
@@ -291,6 +297,8 @@ def _noise_drc_and_power(sizing: dict, spec, m: dict, corners: list) -> dict:
 
         itail = float(small.get("itail", 0.0))
         i6 = float(small.get("i6", 0.0))
+        if i6 == 0.0 and topo == "folded_cascode_ota":
+            i6 = float(small.get("i_branch", itail * 0.5))
         iref = float(small.get("iref", 0.0))
         isum = max(itail + i6 + iref, 1e-12)
         breakdown = [
