@@ -656,6 +656,13 @@
     }
     const pipeEl = document.getElementById("liveMonitorPipe");
     if (pipeEl) renderAgentPipelineInto(pipeEl);
+    const pct = Math.min(100, Math.round((Object.keys(state.agentStats).length / AGENT_STAGES.length) * 100));
+    const ringFg = document.getElementById("studioRingFg");
+    if (ringFg) ringFg.setAttribute("stroke-dashoffset", String(2 * Math.PI * 18 * (1 - pct / 100)));
+    const stStatus = document.getElementById("studioStageStatus");
+    if (stStatus) stStatus.textContent = `Active LangGraph node: ${state.activeNode || "initializing"} · ${pct}%`;
+    const stDetail = document.getElementById("studioStageDetail");
+    if (stDetail) stDetail.textContent = `Active stage: ${state.activeNode || "initializing"} (${pct}% pipeline progress)`;
   }
 
   async function executeArena() {
@@ -811,6 +818,7 @@
       const rBg = document.createElementNS(svgNS, "circle");
       rBg.setAttribute("cx", "23"); rBg.setAttribute("cy", "23"); rBg.setAttribute("r", "18"); rBg.setAttribute("class", "cm-ring-bg");
       const rFg = document.createElementNS(svgNS, "circle");
+      rFg.setAttribute("id", "studioRingFg");
       rFg.setAttribute("cx", "23"); rFg.setAttribute("cy", "23"); rFg.setAttribute("r", "18"); rFg.setAttribute("class", "cm-ring-fg");
       rFg.setAttribute("stroke-dasharray", String(rCirc));
       rFg.setAttribute("stroke-dashoffset", String(rCirc * (1 - pct / 100)));
@@ -823,7 +831,7 @@
       wp.setAttribute("d", "M0 17 H55 L70 6 L85 28 L100 17 H165 L180 4 L195 30 L210 17 H285 L300 8 L315 26 L330 17 H420");
       waveSvg.append(wp);
 
-      const stageDetail = el("div", { className: "mono", style: "font-size:12px;color:var(--muted);margin-bottom:8px", textContent: `Active stage: ${state.activeNode || "initializing"} (${pct}% pipeline progress)` });
+      const stageDetail = el("div", { id: "studioStageDetail", className: "mono", style: "font-size:12px;color:var(--muted);margin-bottom:8px", textContent: `Active stage: ${state.activeNode || "initializing"} (${pct}% pipeline progress)` });
       const stagePills = el("div", { className: "cm-stage-pills" }, ...AGENT_STAGES.map(st => {
         const info = state.agentStats[st.key];
         const cls = state.activeNode === st.key ? "active" : (info ? "done" : "");
@@ -845,7 +853,7 @@
             ringSvg,
             el("div", {},
               el("div", { style: "font:600 14px 'Space Grotesk',sans-serif;color:var(--ink)", textContent: "Synthesizing & Verifying Circuit" }),
-              el("div", { className: "mono", style: "font-size:12px;color:var(--cyan)", textContent: `Active LangGraph node: ${state.activeNode || "initializing"} · ${pct}%` })
+              el("div", { id: "studioStageStatus", className: "mono", style: "font-size:12px;color:var(--cyan)", textContent: `Active LangGraph node: ${state.activeNode || "initializing"} · ${pct}%` })
             )
           ),
           el("button", { className: "btn", type: "button", textContent: "Open Live Agent Monitor", onclick: () => { state.view = "monitor"; renderSidebar(); renderView(); } })

@@ -205,17 +205,7 @@ def benchmark():
     for name, pr in suite:
         ts = time.perf_counter()
         sp = spec_mod.parse_regex(pr).model_copy(update={"raw_prompt": pr})
-        work = sp.model_copy()
-        st = {"prompt": pr, "spec": sp, "work": work, "iteration": 0, "round_history": [], "log": []}
-        while True:
-            st.update(agent.size_node(st))
-            st.update(agent.netlist_node(st))
-            st.update(agent.simulate_node(st))
-            st.update(agent.verify_node(st))
-            if st["passed"] or st["iteration"] >= agent.MAX_ITERS:
-                break
-            st["iteration"] += 1
-            st["work"] = st["work"].model_copy(update={"pm_deg": min(88.0, st["work"].pm_deg + 4.0)})
+        st = agent.run_from_spec(sp)
         ms = round((time.perf_counter() - ts) * 1000.0, 1)
         cases.append({
             "name": name,

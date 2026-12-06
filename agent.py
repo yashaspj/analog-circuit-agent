@@ -525,6 +525,20 @@ def run(prompt: str, topology_override: str | None = None, overrides: dict | Non
     return GRAPH.invoke(_initial_input(prompt, topology_override, overrides))
 
 
+def run_from_spec(sp: Spec) -> dict:
+    """Execute size -> netlist -> simulate -> verify -> refine loop directly from a pre-parsed Spec."""
+    st: dict = {"prompt": sp.raw_prompt, "spec": sp, "work": sp.model_copy(), "iteration": 0, "round_history": [], "log": []}
+    while True:
+        st.update(size_node(st))
+        st.update(netlist_node(st))
+        st.update(simulate_node(st))
+        st.update(verify_node(st))
+        if st["passed"] or st["iteration"] >= MAX_ITERS:
+            break
+        st.update(refine_node(st))
+    return st
+
+
 def format_response(s: dict) -> dict:
     res = s["result"]
     return {
