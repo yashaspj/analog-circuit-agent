@@ -7,11 +7,14 @@ def _m(d: dict, name: str, drain: str, gate: str, source: str, bulk: str, model:
     return f"{name} {drain} {gate} {source} {bulk} {model} W={x['w']:.4e} L={x['l']:.4e}"
 
 
-def _header(title: str, t, vdd: float) -> list[str]:
+def _header(title: str, t, vdd: float, length: float | None = None) -> list[str]:
+    scale = (2.0 * t.lmin / length) if (length and length > 0) else 1.0
+    lam_n = t.lam_n * scale
+    lam_p = t.lam_p * scale
     return [
         f"* {title}",
-        f".model nmos_t nmos level=1 vto={t.vtn} kp={t.kpn} lambda={t.lam_n}",
-        f".model pmos_t pmos level=1 vto=-{t.vtp} kp={t.kpp} lambda={t.lam_p}",
+        f".model nmos_t nmos level=1 vto={t.vtn} kp={t.kpn} lambda={lam_n:.4g}",
+        f".model pmos_t pmos level=1 vto=-{t.vtp} kp={t.kpp} lambda={lam_p:.4g}",
         f"Vdd vdd 0 {vdd}",
     ]
 
@@ -19,12 +22,12 @@ def _header(title: str, t, vdd: float) -> list[str]:
 def two_stage(sizing: dict, spec) -> str:
     t, d, s = get_tech(spec.process), sizing["devices"], sizing["small"]
     vcm = s["vcm"]
-    lines = _header(f"CMOS two-stage Miller op-amp with Rz zero-nulling ({spec.process})", t, spec.vdd) + [
+    lines = _header(f"CMOS two-stage Miller op-amp with Rz zero-nulling ({spec.process})", t, spec.vdd, s.get("length")) + [
         f"Iref vdd nb {s['iref']:.4e}",
         _m(d, "M8", "nb", "nb", "0", "0", "nmos_t"),
         _m(d, "M5", "ntail", "nb", "0", "0", "nmos_t"),
-        _m(d, "M1", "n1", "inp", "ntail", "0", "nmos_t"),
-        _m(d, "M2", "n2", "inn", "ntail", "0", "nmos_t"),
+        _m(d, "M1", "n1", "inn", "ntail", "0", "nmos_t"),
+        _m(d, "M2", "n2", "inp", "ntail", "0", "nmos_t"),
         _m(d, "M3", "n1", "n1", "vdd", "vdd", "pmos_t"),
         _m(d, "M4", "n2", "n1", "vdd", "vdd", "pmos_t"),
         _m(d, "M6", "out", "n2", "vdd", "vdd", "pmos_t"),
@@ -46,7 +49,7 @@ def folded_cascode(sizing: dict, spec) -> str:
     vbp = spec.vdd - (t.vtp + 0.2)
     vbcp = spec.vdd - (t.vtp + 0.45)
     vbcn = t.vtn + 0.45
-    lines = _header(f"CMOS folded-cascode OTA ({spec.process})", t, spec.vdd) + [
+    lines = _header(f"CMOS folded-cascode OTA ({spec.process})", t, spec.vdd, s.get("length")) + [
         f"Iref vdd nb {s['iref']:.4e}",
         f"Vbp vbp 0 {vbp:.3f}",
         f"Vbcp vbcp 0 {vbcp:.3f}",
@@ -75,7 +78,7 @@ def folded_cascode(sizing: dict, spec) -> str:
 def common_source(sizing: dict, spec) -> str:
     t, d, s = get_tech(spec.process), sizing["devices"], sizing["small"]
     vgs1 = d["M1"]["vgs"]
-    lines = _header(f"CMOS common-source amplifier with active PMOS load ({spec.process})", t, spec.vdd) + [
+    lines = _header(f"CMOS common-source amplifier with active PMOS load ({spec.process})", t, spec.vdd, s.get("length")) + [
         f"Iref nbp 0 {s['iref']:.4e}",
         _m(d, "M3", "nbp", "nbp", "vdd", "vdd", "pmos_t"),
         _m(d, "M2", "out", "nbp", "vdd", "vdd", "pmos_t"),
@@ -90,7 +93,7 @@ def common_source(sizing: dict, spec) -> str:
 def current_mirror(sizing: dict, spec) -> str:
     t, d, s = get_tech(spec.process), sizing["devices"], sizing["small"]
     vb = t.vtn + 0.45
-    lines = _header(f"CMOS cascode current mirror ({spec.process})", t, spec.vdd) + [
+    lines = _header(f"CMOS cascode current mirror ({spec.process})", t, spec.vdd, s.get("length")) + [
         f"Iin vdd nin {s['iref']:.4e}",
         f"Vbias vbc 0 {vb:.3f}",
         f"Vout out 0 DC {0.5 * spec.vdd:.3f} AC 1",
