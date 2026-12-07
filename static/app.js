@@ -551,7 +551,7 @@
 
   $("collapseBtn").onclick = () => $("sidebar").classList.toggle("collapsed");
   $("mobileMenuBtn").onclick = () => $("sidebar").classList.toggle("mobile-open");
-  $("quickNewBtn").onclick = () => { state.view = "studio"; renderSidebar(true); renderView(); };
+  $("quickNewBtn").onclick = () => { state.selectedTopo = "auto"; state.view = "studio"; renderSidebar(true); renderView(); };
   if ($("cmdPaletteBtn")) $("cmdPaletteBtn").onclick = openCmdPalette;
   window.addEventListener("keydown", e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -786,12 +786,6 @@
 
   function viewStudio() {
     const neuralCanvas = el("canvas", { id: "studioNeural" });
-    const promptBox = el("textarea", {
-      className: "prompt-box", value: state.prompt,
-      placeholder: "Describe any circuit: CMOS Two-Stage Op-Amp, Folded-Cascode OTA, Sallen-Key filter, BJT Common-Emitter amp, CMOS inverter, Wien bridge oscillator…",
-      oninput: e => { state.prompt = e.target.value; },
-    });
-
     const catRow = el("div", { className: "cat-pills" }, ...CATEGORIES.map(c =>
       el("button", {
         type: "button", className: "pill-btn" + (state.selectedTopo === c.id ? " active" : ""),
@@ -799,6 +793,18 @@
         onclick: () => { state.selectedTopo = c.id; renderView(); },
       })
     ));
+
+    const promptBox = el("textarea", {
+      className: "prompt-box", value: state.prompt,
+      placeholder: "Describe any circuit: CMOS Two-Stage Op-Amp, Folded-Cascode OTA, Sallen-Key filter, BJT Common-Emitter amp, CMOS inverter, Wien bridge oscillator…",
+      oninput: e => {
+        state.prompt = e.target.value;
+        if (state.selectedTopo !== "auto") {
+          state.selectedTopo = "auto";
+          catRow.querySelectorAll(".pill-btn").forEach((b, idx) => b.classList.toggle("active", CATEGORIES[idx]?.id === "auto"));
+        }
+      },
+    });
 
     const exRow = el("div", { className: "ex-pills" }, ...EXAMPLES.map(ex =>
       el("button", {
@@ -887,7 +893,7 @@
         el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;margin-top:14px" },
           el("button", { className: "btn btn-cyan", type: "button", disabled: state.running, textContent: state.running ? "Synthesizing…" : "Generate Circuit", onclick: () => executeDesign() }),
           el("button", { className: "btn btn-violet", type: "button", disabled: state.running, textContent: "Race Topologies (AI Arena)", onclick: executeArena }),
-          el("button", { className: "btn", type: "button", textContent: "Clear", onclick: () => { state.prompt = ""; renderView(); } })
+          el("button", { className: "btn", type: "button", textContent: "Clear", onclick: () => { state.prompt = ""; state.selectedTopo = "auto"; renderView(); } })
         ),
         statusBox
       )

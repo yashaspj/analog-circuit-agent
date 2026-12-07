@@ -261,7 +261,7 @@ def _ngspice_run(netlist: str, sizing: dict, spec):
             if os.path.exists(out_op):
                 with open(out_op) as fh:
                     txt = fh.read()
-                m = re.search(r"=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)", txt)
+                m = re.search(r"i\(vdd\)\s*=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)", txt, re.I)
                 if m:
                     idd_op = abs(float(m.group(1))) * spec.vdd
             return data[:, 0], data[:, 1], data[:, 3], idd_op
@@ -326,14 +326,25 @@ def run(sizing: dict, spec, netlist: str) -> dict:
     topo = small.get("topology", "two_stage_opamp")
     ng = _ngspice_run(netlist, sizing, spec)
     if ng is not None:
-        f, db, ph, power_op = ng
-        engine = "ngspice"
-    else:
+        f_ng, db_ng, ph_ng, power_ng = ng
+        m_ng = _measure_ac(f_ng, db_ng, ph_ng, topo, small)
+        expected_gain = float(sizing.get("metrics", {}).get("dc_gain_db", 0.0))
+        ng_valid = (
+            topo == "universal"
+            or expected_gain <= 10.0
+            or (m_ng["dc_gain_db"] > 0.0 and (topo == "current_mirror" or m_ng["gbw_hz"] > 0.0))
+        )
+        if ng_valid:
+            f, db, ph, power_op = f_ng, db_ng, ph_ng, power_ng
+            engine = "ngspice"
+            m = m_ng
+        else:
+            ng = None
+    if ng is None:
         f, db, ph = _analytic_ac(small, points=300)
         power_op = sizing["metrics"]["power_w"]
         engine = "analytic"
-
-    m = _measure_ac(f, db, ph, topo, small)
+        m = _measure_ac(f, db, ph, topo, small)
     t_ns, vin, vout, measured_sr, settling_ns = _analytic_tran(small, m, spec.vdd, spec.gbw_hz, points=200)
     m["slew_v_us"] = measured_sr if topo != "current_mirror" else sizing["metrics"]["slew_v_us"]
     m["settling_ns"] = settling_ns
