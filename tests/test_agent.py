@@ -150,3 +150,57 @@ def test_noise_drc_power_and_benchmark():
     assert bm.status_code == 200
     data = bm.json()
     assert data["total"] == 6 and data["pass_rate_pct"] >= 80.0
+
+
+def test_exact_thevenin_and_voltage_gain_calculations():
+    import calc
+
+    # 1. Explicit Thevenin divider math: Vs=12V, R1=6k, R2=3k -> Rth=2k, Vth=4V, IN=2mA, RL=2k -> VL=2V
+    div = calc.parse_divider_from_text("Find Thevenin resistance and voltage for Vs = 12 V, R1 = 6 kOhm, R2 = 3 kOhm, RL = 2 kOhm")
+    assert div is not None
+    assert abs(div["r_th"] - 2000.0) < 1e-6
+    assert abs(div["v_th"] - 4.0) < 1e-6
+    assert abs(div["i_norton"] - 2e-3) < 1e-9
+    assert abs(div["v_load"] - 2.0) < 1e-6
+
+    # 2. Universal Thevenin circuit synthesis produces exact Vth/Rth/IN terms
+    s_th = agent.run("Calculate Thevenin equivalent for Vs = 12 V, R1 = 6 kOhm, R2 = 3 kOhm")
+    assert s_th["sizing"]["universal"]
+    assert any("2 kΩ" in qa["result"] for qa in s_th["qa_answers"])
+    assert any("4 V" in qa["result"] for qa in s_th["qa_answers"])
+
+    # 3. Follow-up questions for voltage gain and Thevenin resistance return exact answers (NOT redesign)
+    client = TestClient(web_app.app)
+    design = client.post("/api/design", json={"prompt": PROMPT}).json()
+
+    fu_gain = client.post("/api/followup", json={"design": design, "question": "Calculate voltage gain"}).json()
+    assert fu_gain["mode"] == "answer" and fu_gain["source"] == "exact-calc"
+    assert "V/V" in fu_gain["answer"] and "dB" in fu_gain["answer"]
+
+    fu_th = client.post(
+        "/api/followup",
+        json={"design": design, "question": "Find Thevenin resistance for Vs = 12 V, R1 = 6 kOhm, R2 = 3 kOhm"},
+    ).json()
+    assert fu_th["mode"] == "answer" and fu_th["source"] == "exact-calc"
+    assert "2 kΩ" in fu_th["answer"] and "4 V" in fu_th["answer"]
+
+    # 4. BJT base bias Thevenin equivalent is computed in exact facts
+    s_bjt = agent.run("Design an NPN BJT common-emitter amplifier with 20 dB gain and 12 V supply")
+    _, facts = calc.compute_circuit_facts(s_bjt)
+    assert "Thevenin" in facts and "r_pi" in facts
+
+    # 5. Additional EDC / Network Analysis topics produce proper schematics & exact calculations
+    s_rlc = agent.run("Design a series RLC resonant circuit with R = 100 Ohm, L = 10 mH, C = 100 nF")
+    assert s_rlc["sizing"]["universal"] and "L1" in s_rlc["sizing"]["devices"]
+    assert any("Resonant Frequency" in t["name"] for t in s_rlc["sizing"]["universal_design"]["terms"])
+
+    s_rect = agent.run("Design a full-wave bridge rectifier with Vp = 12 V, RL = 1 kOhm, Cf = 100 uF")
+    assert s_rect["sizing"]["universal"] and "D1" in s_rect["sizing"]["devices"]
+    assert any("Average DC Output" in t["name"] for t in s_rect["sizing"]["universal_design"]["terms"])
+
+    s_wien = agent.run("Design a Wien bridge oscillator at 1 kHz")
+    assert s_wien["sizing"]["universal"] and "U1" in s_wien["sizing"]["devices"]
+    assert any("Barkhausen" in t["name"] for t in s_wien["sizing"]["universal_design"]["terms"])
+
+    s_int = agent.run("Design an op-amp integrator with 1 kHz corner frequency")
+    assert s_int["sizing"]["universal"] and "Cf" in s_int["sizing"]["devices"]

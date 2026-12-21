@@ -58,15 +58,18 @@ def transient(result: dict) -> str:
     for sp in ax.spines.values():
         sp.set_color("#9AA9A0")
     if len(t):
-        ax.plot(t, vin, color=GOLD, lw=1.6, ls="--", label="Vin (step)")
-        ax.plot(t, vout, color=TRACE, lw=2.2, label="Vout (response)")
+        ax.plot(t, vin, color=GOLD, lw=1.6, ls="--", label="Vin")
+        ax.plot(t, vout, color=TRACE, lw=2.2, label="Vout")
         ax.legend(frameon=False, loc="lower right")
-    ax.set_title(
-        f"Unity-Gain Step Response  |  SR = {m.get('slew_v_us', 0):.1f} V/µs, "
-        f"2% Settle = {m.get('settling_ns', 0):.1f} ns",
-        color=INK, fontsize=10.5, pad=10,
+    sr_v = m.get("slew_v_us", 0)
+    st_v = m.get("settling_ns", 0)
+    title_str = (
+        f"Transient Response  |  SR = {sr_v:.1f} V/µs, 2% Settle = {st_v:.1f} ns"
+        if sr_v > 0.01
+        else "Circuit Transient Waveform (Vin vs Vout)"
     )
-    ax.set_xlabel("Time (ns)", color=INK)
+    ax.set_title(title_str, color=INK, fontsize=10.5, pad=10)
+    ax.set_xlabel("Time (scaled units)", color=INK)
     ax.set_ylabel("Voltage (V)", color=INK)
     fig.tight_layout()
     return _to_b64(fig)

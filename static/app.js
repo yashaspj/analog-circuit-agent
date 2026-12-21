@@ -1434,7 +1434,8 @@
     const d = state.design, sm = d.sizing.small || {}, isUniv = Boolean(d.sizing.universal);
     const tabs = [
       { id: "bode", label: "AC Frequency Response (Bode)" },
-      { id: "tran", label: "Transient Step Response" },
+      { id: "tran", label: "Transient Waveform" },
+      { id: "polar", label: "Polar / Nyquist Plot" },
       { id: "pvt", label: "PVT Corners & Monte Carlo" },
       { id: "pz", label: "Pole-Zero Map" },
       { id: "netlist", label: "SPICE Netlist" },
@@ -1502,6 +1503,8 @@
         window.CM_CHARTS.renderMcHist(gH, mc.gain_samples, "DC Gain", " dB");
         window.CM_CHARTS.renderMcHist(pH, mc.pm_samples, "Phase Margin", "°");
       });
+    } else if (state.simTab === "polar") {
+      requestAnimationFrame(() => window.CM_CHARTS.renderPolar(chartBox, d.result));
     } else if (state.simTab === "pz") {
       requestAnimationFrame(() => window.CM_CHARTS.renderPoleZero(chartBox, d));
     } else if (state.simTab === "netlist") {

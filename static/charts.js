@@ -46,6 +46,7 @@
     info.className = "mono";
     info.style.cssText = "font-size:12px;color:#38BDF8;margin-top:6px";
     container.replaceChildren(canvas, info);
+    if (!f.length) return;
 
     const dpr = window.devicePixelRatio || 1;
     const W = canvas.clientWidth || 640, H = 310;
@@ -74,19 +75,22 @@
 
   function renderTransient(container, data) {
     const t = data.tran_t_ns || [], vin = data.tran_vin || [], vout = data.tran_vout || [], m = data.metrics || {};
+    const xLabel = data.tran_xlabel || "Time (ns)";
+    const vinName = data.tran_vin_label || "Vin";
+    const voutName = data.tran_vout_label || "Vout";
     if (hasPlotly()) {
       const div = document.createElement("div");
       div.className = "plot-div";
       container.replaceChildren(div);
       window.Plotly.newPlot(div, [
-        { x: t, y: vin, name: "Vin (Step)", type: "scatter", mode: "lines", line: { color: "#F59E0B", width: 2, dash: "dash" } },
-        { x: t, y: vout, name: "Vout (Response)", type: "scatter", mode: "lines", line: { color: "#38BDF8", width: 2.6 } },
+        { x: t, y: vin, name: vinName, type: "scatter", mode: "lines", line: { color: "#F59E0B", width: 2, dash: "dash" } },
+        { x: t, y: vout, name: voutName, type: "scatter", mode: "lines", line: { color: "#38BDF8", width: 2.6 } },
       ], {
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(9,11,16,0.85)",
         font: { color: "#EEF2F8", family: "JetBrains Mono, monospace", size: 11 },
         margin: { l: 54, r: 22, t: 28, b: 42 },
-        xaxis: { title: "Time (ns)", gridcolor: "rgba(238,242,248,0.08)" },
+        xaxis: { title: xLabel, gridcolor: "rgba(238,242,248,0.08)" },
         yaxis: { title: "Voltage (V)", gridcolor: "rgba(238,242,248,0.08)" },
         legend: { orientation: "h", y: 1.12 },
       }, { responsive: true, displaylogo: false });
@@ -111,7 +115,9 @@
     t.forEach((tv, i) => i === 0 ? ctx.moveTo(xOf(tv), yOf(vin[i])) : ctx.lineTo(xOf(tv), yOf(vin[i]))); ctx.stroke(); ctx.setLineDash([]);
     ctx.strokeStyle = "#38BDF8"; ctx.lineWidth = 2.4; ctx.beginPath();
     t.forEach((tv, i) => i === 0 ? ctx.moveTo(xOf(tv), yOf(vout[i])) : ctx.lineTo(xOf(tv), yOf(vout[i]))); ctx.stroke();
-    info.textContent = `Slew Rate: ${m.slew_v_us?.toFixed(1) ?? "n/a"} V/µs | 2% Settling: ${m.settling_ns?.toFixed(1) ?? "n/a"} ns`;
+    info.textContent = (m.slew_v_us > 0.01)
+      ? `${xLabel} | Slew Rate: ${m.slew_v_us.toFixed(1)} V/µs | 2% Settling: ${(m.settling_ns || 0).toFixed(1)} ns`
+      : `${xLabel} | ${vinName} vs ${voutName}`;
   }
 
   function renderDashboardPerf(container, historyList) {
@@ -151,7 +157,8 @@
   }
 
   function renderPoleZero(container, d) {
-    const m = d.result.metrics;
+    const m = d.result.metrics || {};
+    const rtype = d.result.response_type || (d.sizing?.small?.response_type) || "amplifier";
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 640 230");
     svg.style.cssText = "width:100%;height:auto;display:block;background:#090B10;border-radius:10px";
@@ -165,20 +172,36 @@
     svg.append(el("line", { x1: 30, y1: 115, x2: 610, y2: 115, stroke: "rgba(238,242,248,0.16)", "stroke-width": 1.4 }));
     svg.append(el("line", { x1: xAxis, y1: 18, x2: xAxis, y2: 212, stroke: "#EEF2F8", "stroke-width": 1.6 }));
     svg.append(el("text", { x: xAxis + 8, y: 28, "font-size": 11, fill: "#9AA5B8", "font-family": "JetBrains Mono, monospace" }, "jω"));
-    svg.append(el("text", { x: 40, y: 106, "font-size": 11, fill: "#34D399", "font-family": "JetBrains Mono, monospace" }, "LHP (Stable)"));
-    svg.append(el("text", { x: 470, y: 106, "font-size": 11, fill: "#F87171", "font-family": "JetBrains Mono, monospace" }, "RHP (Unstable)"));
+    svg.append(el("text", { x: 40, y: 30, "font-size": 11, fill: "#34D399", "font-family": "JetBrains Mono, monospace" }, "LHP (Stable)"));
+    svg.append(el("text", { x: 470, y: 30, "font-size": 11, fill: "#F87171", "font-family": "JetBrains Mono, monospace" }, "RHP (Unstable)"));
+    if (rtype === "resistive") {
+      svg.append(el("text", { x: 225, y: 102, "text-anchor": "middle", "font-size": 12.5, fill: "#38BDF8", "font-family": "JetBrains Mono, monospace" }, "Purely Resistive Network (Thevenin / Divider)"));
+      svg.append(el("text", { x: 225, y: 136, "text-anchor": "middle", "font-size": 11, fill: "#9AA5B8", "font-family": "JetBrains Mono, monospace" }, "No finite poles or zeros — flat magnitude & 0° phase"));
+      container.replaceChildren(svg);
+      return;
+    }
     const mapX = (hz, rhp = false) => {
       const l = Math.max(1, Math.min(10, Math.log10(Math.max(10, hz))));
       return rhp ? xAxis + (l / 10) * 150 : xAxis - (l / 10) * 350;
     };
-    const cross = (cx, col, lbl, sub) => {
-      svg.append(el("line", { x1: cx - 7, y1: 108, x2: cx + 7, y2: 122, stroke: col, "stroke-width": 2.4 }));
-      svg.append(el("line", { x1: cx - 7, y1: 122, x2: cx + 7, y2: 108, stroke: col, "stroke-width": 2.4 }));
-      svg.append(el("text", { x: cx, y: 98, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: col, "font-family": "JetBrains Mono, monospace" }, lbl));
-      svg.append(el("text", { x: cx, y: 140, "text-anchor": "middle", "font-size": 10, fill: "#9AA5B8", "font-family": "JetBrains Mono, monospace" }, sub));
+    const crossAt = (cx, cy, col, lbl, sub, dyLbl = -16, dySub = 24) => {
+      svg.append(el("line", { x1: cx - 7, y1: cy - 7, x2: cx + 7, y2: cy + 7, stroke: col, "stroke-width": 2.4 }));
+      svg.append(el("line", { x1: cx - 7, y1: cy + 7, x2: cx + 7, y2: cy - 7, stroke: col, "stroke-width": 2.4 }));
+      svg.append(el("text", { x: cx, y: cy + dyLbl, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: col, "font-family": "JetBrains Mono, monospace" }, lbl));
+      svg.append(el("text", { x: cx, y: cy + dySub, "text-anchor": "middle", "font-size": 10, fill: "#9AA5B8", "font-family": "JetBrains Mono, monospace" }, sub));
     };
-    if (m.p1_hz) cross(mapX(m.p1_hz), "#38BDF8", "p1", eng(m.p1_hz, "Hz"));
-    if (m.p2_hz) cross(mapX(m.p2_hz), "#F59E0B", "p2", eng(m.p2_hz, "Hz"));
+    const x1 = m.p1_hz ? mapX(m.p1_hz) : null;
+    const x2 = m.p2_hz ? mapX(m.p2_hz) : null;
+    const closePoles = x1 !== null && x2 !== null && Math.abs(x1 - x2) < 42;
+    if (closePoles) {
+      // Draw as complex conjugate / double pole pair so labels never collide
+      crossAt(x1, 78, "#38BDF8", "p1", eng(m.p1_hz, "Hz"), -14, 22);
+      crossAt(x2, 152, "#F59E0B", "p2", eng(m.p2_hz, "Hz"), -14, 22);
+      svg.append(el("line", { x1: x1, y1: 78, x2: x2, y2: 152, stroke: "rgba(56,189,248,0.28)", "stroke-dasharray": "4 3" }));
+    } else {
+      if (x1 !== null) crossAt(x1, 115, "#38BDF8", "p1", eng(m.p1_hz, "Hz"), -16, 25);
+      if (x2 !== null) crossAt(x2, 115, "#F59E0B", "p2", eng(m.p2_hz, "Hz"), -16, 25);
+    }
     if (m.z_no_rz_hz) {
       const zx = mapX(m.z_no_rz_hz, true);
       svg.append(el("circle", { cx: zx, cy: 115, r: 7, fill: "none", stroke: "#F87171", "stroke-width": 2, "stroke-dasharray": "3 2" }));
@@ -188,7 +211,75 @@
     container.replaceChildren(svg);
   }
 
+  function renderPolar(container, data) {
+    const f = data.freq || [], g = data.gain_db || [], p = data.phase_deg || [];
+    if (!f.length || !g.length || !p.length) return;
+    // Convert gain (dB) -> linear magnitude, normalize if very large for clean polar display
+    const mags = g.map(db => Math.pow(10, db / 20));
+    const maxMag = Math.max(...mags, 1e-9);
+    const scaleNorm = maxMag > 20;
+    const rVals = scaleNorm ? mags.map(v => v / maxMag) : mags;
+    const rLabel = scaleNorm ? `|H(jω)| (normalized to ${maxMag.toExponential(2)} V/V)` : "|H(jω)| (V/V)";
+    if (hasPlotly()) {
+      const div = document.createElement("div");
+      div.className = "plot-div";
+      container.replaceChildren(div);
+      window.Plotly.newPlot(div, [
+        {
+          type: "scatterpolar",
+          mode: "lines",
+          r: rVals,
+          theta: p.map(deg => ((deg % 360) + 360) % 360),
+          name: rLabel,
+          line: { color: "#38BDF8", width: 2.5 },
+          text: f.map((fv, i) => `f=${eng(fv, "Hz")}<br>|H|=${g[i].toFixed(1)} dB<br>∠H=${p[i].toFixed(1)}°`),
+          hoverinfo: "text",
+        },
+        {
+          type: "scatterpolar",
+          mode: "markers",
+          r: [rVals[0]],
+          theta: [((p[0] % 360) + 360) % 360],
+          name: "Low-f start",
+          marker: { color: "#34D399", size: 8 },
+        },
+      ], {
+        paper_bgcolor: "rgba(0,0,0,0)",
+        font: { color: "#EEF2F8", family: "JetBrains Mono, monospace", size: 11 },
+        margin: { l: 42, r: 42, t: 36, b: 36 },
+        polar: {
+          bgcolor: "rgba(9,11,16,0.85)",
+          radialaxis: { gridcolor: "rgba(238,242,248,0.12)", color: "#9AA5B8", tickfont: { size: 10 } },
+          angularaxis: { gridcolor: "rgba(238,242,248,0.12)", color: "#9AA5B8", direction: "counterclockwise" },
+        },
+        legend: { orientation: "h", y: 1.12 },
+      }, { responsive: true, displaylogo: false });
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.className = "fallback-canvas";
+    container.replaceChildren(canvas);
+    const dpr = window.devicePixelRatio || 1;
+    const W = canvas.clientWidth || 640, H = 310;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
+    const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.38;
+    const rMax = Math.max(...rVals, 1e-6);
+    ctx.strokeStyle = "rgba(238,242,248,0.14)"; ctx.lineWidth = 1;
+    [0.33, 0.66, 1.0].forEach(k => { ctx.beginPath(); ctx.arc(cx, cy, R * k, 0, Math.PI * 2); ctx.stroke(); });
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+    ctx.strokeStyle = "#38BDF8"; ctx.lineWidth = 2.3; ctx.beginPath();
+    rVals.forEach((rv, i) => {
+      const th = (p[i] * Math.PI) / 180;
+      const x = cx + (rv / rMax) * R * Math.cos(th);
+      const y = cy - (rv / rMax) * R * Math.sin(th);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
   function renderMcHist(container, samples, label, unit) {
+    if (!samples || !samples.length) return;
     const min = Math.min(...samples), max = Math.max(...samples), bins = 8, span = Math.max(0.1, max - min);
     const counts = Array(bins).fill(0);
     samples.forEach(v => counts[Math.min(bins - 1, Math.floor(((v - min) / span) * bins))]++);
@@ -213,5 +304,5 @@
     container.replaceChildren(svg);
   }
 
-  window.CM_CHARTS = { renderBode, renderTransient, renderDashboardPerf, renderPoleZero, renderMcHist };
+  window.CM_CHARTS = { renderBode, renderTransient, renderDashboardPerf, renderPoleZero, renderPolar, renderMcHist };
 })();

@@ -114,8 +114,10 @@ def detect_topology(prompt: str) -> str:
             "bjt", "common emitter", "common-emitter", "npn", "pnp", "inverter", "oscillator",
             "wien", "inverting", "schmitt", "comparator", "integrator", "differentiator",
             "buck", "boost", "rectifier", "bridge", "rlc", "rc ", "lc ", "instrumentation",
+            "thevenin", "thévenin", "norton", "voltage divider", "resonance",
+            "resonant", "half-wave", "full-wave",
         )
-    ):
+    ) or bool(re.search(r"\b(?:rth|r_th|vth|v_th)\b", low)):
         return "universal"
     return "universal" if len(low.strip()) > 0 and not any(k in low for k in ("gbw", "slew", "two-stage", "op-amp", "opamp")) else "two_stage_opamp"
 

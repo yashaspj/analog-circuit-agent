@@ -6,6 +6,7 @@ from typing import TypedDict
 from pydantic import BaseModel, Field
 from langgraph.graph import StateGraph, END
 
+import calc
 import netlist as nl
 import plots
 import simulate as sim
@@ -317,7 +318,11 @@ def _has_questions(prompt: str) -> bool:
     low = (prompt or "").lower()
     if re.search(r"(?m)^\s*\d+[\.\)]\s+", prompt or ""):
         return True
-    return any(k in low for k in ("calculate", "determine", "verify", "decide", "feasible", "final task", "how much", "what is", "?"))
+    return any(k in low for k in (
+        "calculate", "determine", "verify", "decide", "feasible", "final task",
+        "how much", "what is", "find ", "compute", "thevenin", "thévenin",
+        "rth", "r_th", "vth", "v_th", "norton", "voltage gain", "?",
+    ))
 
 
 def _two_stage_math_breakdown(s: dict) -> tuple[list[dict], str, str]:
@@ -460,6 +465,15 @@ def _build_qa_answers(s: dict) -> tuple[list[dict], str]:
         )
         facts_text = "\n".join(f"- {it['step']}: {it['result']} ({it['explanation']})" for it in det_items)
 
+    extra_items, extra_facts = calc.compute_circuit_facts(s, prompt_text=prompt_txt)
+    existing_steps = {it["step"].lower() for it in det_items}
+    for ei in extra_items:
+        if ei["step"].lower() not in existing_steps:
+            det_items.append(ei)
+            existing_steps.add(ei["step"].lower())
+    if extra_facts:
+        facts_text = (facts_text + "\n" + extra_facts).strip()
+
     llm, _ = get_chat_model()
     if llm is not None:
         try:
@@ -548,6 +562,7 @@ def format_response(s: dict) -> dict:
         "netlist": s["netlist"],
         "result": {
             "engine": res["engine"],
+            "response_type": res.get("response_type", "amplifier"),
             "metrics": res["metrics"],
             "freq": res["freq"],
             "gain_db": res["gain_db"],
@@ -555,6 +570,9 @@ def format_response(s: dict) -> dict:
             "tran_t_ns": res["tran_t_ns"],
             "tran_vin": res["tran_vin"],
             "tran_vout": res["tran_vout"],
+            "tran_xlabel": res.get("tran_xlabel", "Time (ns)"),
+            "tran_vin_label": res.get("tran_vin_label", "Vin (Step)"),
+            "tran_vout_label": res.get("tran_vout_label", "Vout (Response)"),
             "pvt": res.get("pvt", []),
             "mc": res.get("mc", {}),
             "power_breakdown": res.get("power_breakdown", []),
@@ -637,7 +655,10 @@ def run_followup(current_design: dict, question: str) -> dict:
         "make", "set", "use", "optimize", "65nm", "65 nm", "130nm", "130 nm", "sky130",
         "180nm", "180 nm", "vdd", "power", "gain", "gbw", "bandwidth", "slew", "pm", "folded", "two-stage",
     )
-    pure_explain = low.startswith(("why", "explain", "what is", "which", "describe", "how does", "how is"))
+    pure_explain = low.startswith((
+        "why", "explain", "what is", "what are", "what's", "which", "describe",
+        "how does", "how is", "calculate", "compute", "find", "determine", "give me", "show me",
+    )) or any(k in low for k in ("thevenin", "thévenin", "rth", "r_th", "vth", "v_th", "norton"))
     has_mod = any(k in low for k in mod_keywords)
     is_mod = has_mod and not pure_explain
 
@@ -652,10 +673,16 @@ def run_followup(current_design: dict, question: str) -> dict:
         s["parser_source"] = src
         return {"mode": "redesign", "answer": s.get("rationale", "Updated design."), "design": format_response(s)}
 
-    # Answer engineering question grounded in current design
+    # Exact deterministic calculation for voltage gain, Thevenin Rth/Vth, Rin, Rout, etc.
+    exact_ans = calc.answer_parameter_question(current_design, question)
+    if exact_ans and any(k in low for k in ("thevenin", "thévenin", "rth", "r_th", "vth", "v_th", "norton", "voltage gain", "rout", "r_out", "output resistance", "input resistance", "rin", "r_in")):
+        return {"mode": "answer", "source": "exact-calc", "answer": exact_ans}
+
+    # Answer engineering question grounded in current design + exact computed facts
     sp = current_design.get("spec", {})
     m = current_design.get("result", {}).get("metrics", {})
     devs = current_design.get("sizing", {}).get("devices", {})
+    _, extra_facts = calc.compute_circuit_facts(current_design, prompt_text=question)
     llm, src = get_chat_model()
     if llm is not None:
         try:
@@ -671,18 +698,22 @@ def run_followup(current_design: dict, question: str) -> dict:
             dev_summary = ", ".join(_fmt_dev(k, v) for k, v in devs.items())
             reply = llm.invoke(
                 "Answer the user's question concisely in 2-4 plain-text sentences (no markdown, no LaTeX $ signs) "
-                "using ONLY the measured circuit data below:\n"
+                "using ONLY the measured and exactly calculated circuit data below:\n"
                 f"Topology: {sp.get('topology', 'unknown')} ({sp.get('process', 'generic180')}, VDD={sp.get('vdd', 1.8)} V)\n"
-                f"Metrics: Gain={m.get('dc_gain_db', 0):.1f} dB, BW={eng(m.get('gbw_hz', 0),'Hz')}, PM={m.get('pm_deg', 0):.1f} deg, "
+                f"Metrics: Gain={m.get('dc_gain_db', 0):.2f} dB ({10**(m.get('dc_gain_db', 0)/20):,.2f} V/V), BW={eng(m.get('gbw_hz', 0),'Hz')}, PM={m.get('pm_deg', 0):.1f} deg, "
                 f"SR={m.get('slew_v_us', 0):.1f} V/us, Power={eng(m.get('power_w', 0),'W')}, Cc={eng(m.get('cc_f', 0),'F')}, Rz={eng(m.get('rz_ohm', 0),'Ω')}\n"
                 f"Devices: {dev_summary}\n"
-                f"Question: {question}"
+                + (f"Exact Computed Parameters:\n{extra_facts}\n" if extra_facts else "")
+                + f"Question: {question}"
             )
             txt = _reply_text(reply)
             if txt:
                 return {"mode": "answer", "source": src, "answer": txt}
         except Exception:
             pass
+
+    if exact_ans:
+        return {"mode": "answer", "source": "exact-calc", "answer": exact_ans}
 
     # Deterministic fallback answer
     sorted_keys = sorted(devs.keys(), key=len, reverse=True)

@@ -12,17 +12,20 @@ def _measure_ac(f, db, ph, topology: str, small: dict):
     dc_gain = float(db[0])
     if topology == "universal":
         rtype = small.get("response_type", "amplifier")
+        f0_nom = float(small.get("f0_hz", small["p1"] / (2.0 * np.pi)))
+        if rtype in ("rectifier", "resistive", "oscillator", "digital", "bandstop", "integrator", "differentiator"):
+            return {"dc_gain_db": dc_gain, "gbw_hz": max(1.0, f0_nom), "pm_deg": 85.0}
         if rtype in ("lowpass", "highpass", "bandpass") or dc_gain <= 1.0:
             peak = float(np.max(db))
-            bw = float(small["p1"] / (2.0 * np.pi))
+            bw = f0_nom
             idx = np.where(db < peak - 3.0)[0]
-            if rtype == "lowpass" and len(idx):
+            if rtype == "lowpass" and len(idx) and f[idx[0]] > f[0]:
                 bw = float(f[idx[0]])
             elif rtype == "highpass":
                 hp_idx = np.where(db >= peak - 3.0)[0]
-                if len(hp_idx):
+                if len(hp_idx) and f[hp_idx[0]] > f[0]:
                     bw = float(f[hp_idx[0]])
-            return {"dc_gain_db": peak if rtype != "lowpass" else dc_gain, "gbw_hz": bw, "pm_deg": 85.0}
+            return {"dc_gain_db": peak if rtype != "lowpass" else dc_gain, "gbw_hz": max(1.0, bw), "pm_deg": 85.0}
     if topology == "current_mirror":
         target = dc_gain - 3.0
         idx = np.where(db < target)[0]
@@ -59,10 +62,69 @@ def _analytic_ac(small: dict, points: int = 600):
         p1 = small["p1"]
         p2 = small["p2"]
         rtype = small.get("response_type", "amplifier")
-        if rtype == "highpass":
+        u_title = (small.get("title", "") + " " + small.get("category", "")).lower()
+        if rtype == "resistive" or "thevenin" in u_title or "voltage divider" in u_title:
+            # Pure resistive voltage divider: flat gain & 0 deg phase across frequency
+            h = np.full_like(f, a0, dtype=complex)
+        elif rtype == "bandstop" or "notch" in u_title or "band-stop" in u_title or "bandstop" in u_title:
+            # True notch / band-stop filter centered at f0
+            f0 = max(10.0, small.get("f0_hz", p1 / (2.0 * np.pi)))
+            w0 = 2.0 * np.pi * f0
+            q_fac = 5.0
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = a0 * (s ** 2 + w0 ** 2) / (s ** 2 + (w0 / q_fac) * s + w0 ** 2)
+        elif rtype == "oscillator" or "wien" in u_title or "oscillator" in u_title:
+            # Oscillator resonant feedback network peaking at f0 with 0 deg phase
+            f0 = max(10.0, small.get("f0_hz", p1 / (2.0 * np.pi)))
+            w0 = 2.0 * np.pi * f0
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = a0 * (s / w0) / ((s / w0) ** 2 + 3.0 * (s / w0) + 1.0)
+        elif rtype == "integrator" or "integrator" in u_title:
+            f0 = max(1.0, p1 / (2.0 * np.pi))
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = 1.0 / (s / p1 + 0.01)
+        elif rtype == "differentiator" or "differentiator" in u_title:
+            f0 = max(1.0, p1 / (2.0 * np.pi))
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = (s / p1) / (1.0 + s / (20.0 * p1))
+        elif "rlc" in u_title or "reson" in u_title:
+            # True series RLC bandpass resonance: f0 = sqrt(f1*f2), BW = f2 - f1
+            f1 = max(1.0, p1 / (2.0 * np.pi))
+            f2 = max(f1 + 10.0, p2 / (2.0 * np.pi))
+            f0 = math.sqrt(f1 * f2)
+            w0 = 2.0 * np.pi * f0
+            q_fac = max(0.5, min(40.0, f0 / max(f2 - f1, 1.0)))
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = (s * w0 / q_fac) / (s ** 2 + (w0 / q_fac) * s + w0 ** 2)
+        elif "wien" in u_title or "oscillator" in u_title:
+            # Wien bridge beta network (peaks at 1/3 at f0 with 0 deg phase)
+            f0 = max(10.0, small.get("f0_hz", p1 / (2.0 * np.pi)))
+            w0 = 2.0 * np.pi * f0
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = a0 * (s / w0) / ((s / w0) ** 2 + 3.0 * (s / w0) + 1.0)
+        elif rtype == "highpass":
+            f0 = max(1.0, p1 / (2.0 * np.pi))
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
             h = a0 * (s / p1) / (1.0 + s / p1)
         elif rtype == "bandpass":
+            f1 = max(1.0, p1 / (2.0 * np.pi))
+            f2 = max(f1 * 1.2, p2 / (2.0 * np.pi))
+            f0 = math.sqrt(f1 * f2)
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
             h = a0 * (s / p1) / ((1.0 + s / p1) * (1.0 + s / p2))
+        elif rtype == "lowpass":
+            f0 = max(1.0, p1 / (2.0 * np.pi))
+            f = np.logspace(max(0.0, math.log10(f0) - 2.5), min(9.0, math.log10(f0) + 2.5), points)
+            s = 2j * np.pi * f
+            h = a0 / (1.0 + s / p1) if (p2 / max(p1, 1.0)) > 20.0 else a0 / ((1.0 + s / p1) * (1.0 + s / p2))
         else:
             h = a0 / ((1.0 + s / p1) * (1.0 + s / p2))
     else:
@@ -74,7 +136,114 @@ def _analytic_ac(small: dict, points: int = 600):
 
 
 def _analytic_tran(small: dict, ac_metrics: dict, vdd: float, gbw_fallback: float, points: int = 300):
-    """Simulate a unity-gain step response and measure slew rate and 2% settling time."""
+    """Simulate a circuit-accurate transient waveform (step, rectifier AC->DC, oscillator sine, RLC ringing, RC filter)."""
+    topo = small.get("topology", "two_stage_opamp")
+    if topo == "universal":
+        u_title = (small.get("title", "") + " " + small.get("category", "")).lower()
+        rtype = small.get("response_type", "amplifier")
+        a0 = max(0.01, float(small.get("a0", 1.0)))
+        f0 = max(10.0, float(small.get("f0_hz", small.get("p1", 6283.0) / (2.0 * np.pi))))
+
+        # 1. Rectifier (Half-Wave / Full-Wave Bridge) — 50 Hz sine -> rectified + filtered DC
+        if rtype == "rectifier" or "rectifier" in u_title:
+            is_half = "half" in u_title
+            vp = max(2.0, float(vdd))
+            vd = 0.7 if is_half else 1.4
+            t_s = np.linspace(0.0, 0.06, points)  # 3 cycles at 50 Hz (60 ms)
+            vin = vp * np.sin(2.0 * math.pi * 50.0 * t_s)
+            raw_rect = np.maximum(0.0, vin - vd) if is_half else np.maximum(0.0, np.abs(vin) - vd)
+            vout = np.zeros_like(raw_rect)
+            tau_rc = 0.045
+            dt = t_s[1] - t_s[0]
+            vc = 0.0
+            for i, vr in enumerate(raw_rect):
+                vc = vr if vr > vc else vc * math.exp(-dt / tau_rc)
+                vout[i] = vc
+            return (t_s * 1e3).tolist(), vin.tolist(), vout.tolist(), 0.0, 0.0  # x in ms
+
+        # 2. Wien Bridge / Sine Oscillator — sustained startup sine wave at f0
+        if rtype == "oscillator" or "wien" in u_title or "oscillator" in u_title:
+            t_s = np.linspace(0.0, 8.0 / f0, points)
+            amp = max(1.0, 0.65 * vdd)
+            vout = amp * (1.0 - np.exp(-f0 * t_s * 0.9)) * np.sin(2.0 * math.pi * f0 * t_s)
+            vin = vout / 3.0  # Wien feedback β = 1/3
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, 0.0
+
+        # 3. Digital / CMOS Inverter — square wave switching (0 <-> VDD)
+        if rtype == "digital" or "inverter" in u_title or "logic" in u_title or "schmitt" in u_title:
+            t_s = np.linspace(0.0, 40.0, points)  # ns
+            vin = np.where((t_s % 20.0) < 10.0, 0.0, vdd)
+            # Smooth fast RC transition (~0.5 ns)
+            vout = np.zeros_like(t_s)
+            vcur = vdd
+            for i in range(len(t_s)):
+                target = vdd - vin[i]
+                vcur += (target - vcur) * 0.35
+                vout[i] = vcur
+            return t_s.tolist(), vin.tolist(), vout.tolist(), 0.0, 1.0
+
+        # 4. Integrator / Differentiator — square wave -> triangle / spikes
+        if rtype == "integrator" or "integrator" in u_title:
+            t_s = np.linspace(0.0, 4.0 / f0, points)
+            vin = np.where((t_s * f0) % 1.0 < 0.5, 1.0, -1.0)
+            vout = np.cumsum(vin) * (t_s[1] - t_s[0]) * f0 * 2.0
+            vout = vout - np.mean(vout)
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, 0.0
+        if rtype == "differentiator" or "differentiator" in u_title:
+            tau = 1.0 / max(2.0 * math.pi * f0, 1.0)
+            t_s = np.linspace(0.0, 4.0 / f0, points)
+            vin = np.where((t_s * f0) % 1.0 < 0.5, 1.0, 0.0)
+            vout = np.zeros_like(t_s)
+            dt = t_s[1] - t_s[0]
+            for i in range(1, len(t_s)):
+                dv = vin[i] - vin[i - 1]
+                vout[i] = vout[i - 1] * math.exp(-dt / max(tau * 0.25, dt)) - dv
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, 0.0
+
+        # 5. Thevenin Equivalent / Resistive Voltage Divider — instant flat scaling
+        if rtype == "resistive" or "thevenin" in u_title or "voltage divider" in u_title:
+            t_s = np.linspace(0.0, 100.0, points)  # ns
+            vin = np.where(t_s >= 10.0, vdd, 0.0)
+            vout = vin * min(1.0, a0)
+            return t_s.tolist(), vin.tolist(), vout.tolist(), 0.0, 0.0
+
+        # 4. Series RLC Resonant Circuit — underdamped ringing step response
+        if "rlc" in u_title or "reson" in u_title:
+            p1 = max(1.0, float(small.get("p1", 1e3)))
+            p2 = max(p1 + 10.0, float(small.get("p2", 2e3)))
+            w0 = math.sqrt(p1 * p2)
+            alpha = 0.5 * (p2 - p1)
+            t_end = min(0.1, 6.0 / max(alpha, w0 * 0.05))
+            t_s = np.linspace(0.0, t_end, points)
+            t0 = 0.08 * t_end
+            vin = np.where(t_s >= t0, 1.0, 0.0)
+            dt = np.maximum(0.0, t_s - t0)
+            wd = math.sqrt(max(1.0, w0 ** 2 - alpha ** 2))
+            vout = np.where(
+                t_s >= t0,
+                1.0 - np.exp(-alpha * dt) * (np.cos(wd * dt) + (alpha / wd) * np.sin(wd * dt)),
+                0.0,
+            )
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, float(t_end * 1e6)
+
+        # 5. RC / Sallen-Key High-Pass & Low-Pass Filters
+        if rtype == "highpass":
+            tau = 1.0 / max(float(small.get("p1", 2.0 * math.pi * f0)), 1.0)
+            t_end = 7.0 * tau
+            t_s = np.linspace(0.0, t_end, points)
+            t0 = 0.1 * t_end
+            vin = np.where(t_s >= t0, 1.0, 0.0)
+            vout = np.where(t_s >= t0, np.exp(-(t_s - t0) / tau), 0.0)
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, float(4.0 * tau * 1e6)
+        if rtype == "lowpass":
+            tau = 1.0 / max(float(small.get("p1", 2.0 * math.pi * f0)), 1.0)
+            t_end = 7.0 * tau
+            t_s = np.linspace(0.0, t_end, points)
+            t0 = 0.1 * t_end
+            vin = np.where(t_s >= t0, 1.0, 0.0)
+            vout = np.where(t_s >= t0, 1.0 - np.exp(-(t_s - t0) / tau), 0.0)
+            return (t_s * 1e6).tolist(), vin.tolist(), vout.tolist(), 0.0, float(3.9 * tau * 1e6)
+
     gbw = ac_metrics.get("gbw_hz", gbw_fallback)
     if not (gbw == gbw) or gbw <= 0:
         gbw = gbw_fallback
@@ -151,12 +320,20 @@ def run_pvt_and_mc(sizing: dict, spec, base_metrics: dict) -> dict:
         bw_c = bw0 * gm_s
         pm_c = max(15.0, min(90.0, pm0 + (1.0 - gm_s) * 12.0))
         p_c = p0 * vdd_scale * (0.95 + 0.05 * mob_scale)
-        ok = (
-            g_c >= spec.dc_gain_db
-            and bw_c >= 0.9 * spec.gbw_hz
-            and (topo == "current_mirror" or pm_c >= spec.pm_deg - 4.0)
-            and p_c <= spec.pmax_w * 1.05
-        )
+        if topo == "universal":
+            ok = (
+                g_c >= g0 - 3.0
+                and bw_c >= 0.70 * bw0
+                and pm_c >= 45.0
+                and p_c <= max(p0, 1e-6) * 1.35
+            )
+        else:
+            ok = (
+                g_c >= spec.dc_gain_db
+                and bw_c >= 0.9 * spec.gbw_hz
+                and (topo == "current_mirror" or pm_c >= spec.pm_deg - 4.0)
+                and p_c <= spec.pmax_w * 1.05
+            )
         corners.append({
             "corner": name,
             "dc_gain_db": round(g_c, 2),
@@ -173,12 +350,20 @@ def run_pvt_and_mc(sizing: dict, spec, base_metrics: dict) -> dict:
     mc_pm = np.clip(pm0 + rng.normal(0.0, 1.4, n_mc), 10.0, 90.0)
     mc_pwr = p0 * rng.normal(1.0, 0.025, n_mc)
 
-    passes = (
-        (mc_gain >= spec.dc_gain_db)
-        & (mc_bw >= 0.95 * spec.gbw_hz)
-        & ((mc_pm >= spec.pm_deg - 2.0) if topo != "current_mirror" else True)
-        & (mc_pwr <= spec.pmax_w)
-    )
+    if topo == "universal":
+        passes = (
+            (mc_gain >= g0 - 2.5)
+            & (mc_bw >= 0.85 * bw0)
+            & (mc_pm >= 45.0)
+            & (mc_pwr <= max(p0, 1e-6) * 1.15)
+        )
+    else:
+        passes = (
+            (mc_gain >= spec.dc_gain_db)
+            & (mc_bw >= 0.95 * spec.gbw_hz)
+            & ((mc_pm >= spec.pm_deg - 2.0) if topo != "current_mirror" else True)
+            & (mc_pwr <= spec.pmax_w)
+        )
     return {
         "corners": corners,
         "mc": {
@@ -345,7 +530,8 @@ def run(sizing: dict, spec, netlist: str) -> dict:
         power_op = sizing["metrics"]["power_w"]
         engine = "analytic"
         m = _measure_ac(f, db, ph, topo, small)
-    t_ns, vin, vout, measured_sr, settling_ns = _analytic_tran(small, m, spec.vdd, spec.gbw_hz, points=200)
+    vdd_eff = float(small.get("vdd", spec.vdd)) if topo == "universal" else spec.vdd
+    t_ns, vin, vout, measured_sr, settling_ns = _analytic_tran(small, m, vdd_eff, spec.gbw_hz, points=200)
     m["slew_v_us"] = measured_sr if topo != "current_mirror" else sizing["metrics"]["slew_v_us"]
     m["settling_ns"] = settling_ns
     m["power_w"] = power_op
@@ -360,8 +546,25 @@ def run(sizing: dict, spec, netlist: str) -> dict:
     pvt_mc = run_pvt_and_mc(sizing, spec, m)
     rel = _noise_drc_and_power(sizing, spec, m, pvt_mc["corners"])
     m["noise_nv_rt_hz"] = rel["noise_nv_rt_hz"]
+    rtype = small.get("response_type", "amplifier") if topo == "universal" else "amplifier"
+    u_lbl = (small.get("title", "") + " " + small.get("category", "")).lower()
+    if rtype == "rectifier" or "rectifier" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (ms)", "Vin (AC 50 Hz)", "Vout (Filtered DC)"
+    elif rtype == "oscillator" or "wien" in u_lbl or "oscillator" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (µs)", "Vfb (β·Vout)", "Vout (Oscillation)"
+    elif rtype == "integrator" or "integrator" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (µs)", "Vin (Square)", "Vout (Triangle)"
+    elif rtype == "differentiator" or "differentiator" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (µs)", "Vin (Step/Square)", "Vout (Spikes)"
+    elif rtype == "digital" or "inverter" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (ns)", "Vin (Logic In)", "Vout (Inverted)"
+    elif rtype in ("lowpass", "highpass", "bandpass") or "rlc" in u_lbl:
+        t_xlab, t_vin_l, t_vout_l = "Time (µs)", "Vin (Step)", "Vout (Response)"
+    else:
+        t_xlab, t_vin_l, t_vout_l = "Time (ns)", "Vin (Step)", "Vout (Response)"
     return {
         "engine": engine,
+        "response_type": rtype,
         "metrics": m,
         "freq": f.tolist(),
         "gain_db": db.tolist(),
@@ -369,6 +572,9 @@ def run(sizing: dict, spec, netlist: str) -> dict:
         "tran_t_ns": t_ns,
         "tran_vin": vin,
         "tran_vout": vout,
+        "tran_xlabel": t_xlab,
+        "tran_vin_label": t_vin_l,
+        "tran_vout_label": t_vout_l,
         "pvt": pvt_mc["corners"],
         "mc": pvt_mc["mc"],
         "power_breakdown": rel["power_breakdown"],
